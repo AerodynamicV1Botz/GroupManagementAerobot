@@ -2,233 +2,238 @@ const config = require("../config/config")
 const db = require("../utils/database")
 const Helpers = require("../utils/helpers")
 
-class WelcomeSystem {
+class AntiSpam {
   constructor(bot) {
     this.bot = bot
+    this.messageHistory = new Map() // userId -> messages[]
+    this.floodProtection = new Map() // userId -> { count, lastMessage }
+    this.linkPattern = /(https?:\/\/[^\s]+)/gi
+    this.spamWords = [
+      "spam",
+      "scam",
+      "free money",
+      "click here",
+      "buy now",
+      "limited time",
+      "act now",
+      "urgent",
+      "congratulations",
+    ]
+
     this.init()
   }
 
   init() {
-    // Listen for new members
-    this.bot.on("new_chat_members", (msg) => this.handleNewMembers(msg))
+    // Listen to all messages for spam detection
+    this.bot.on("message", (msg) => this.checkMessage(msg))
 
-    // Listen for members leaving
-    this.bot.on("left_chat_member", (msg) => this.handleMemberLeft(msg))
-
-    // Listen for service messages (join/leave notifications)
-    this.bot.on("message", (msg) => this.handleServiceMessage(msg))
+    // Clean up old data every 5 minutes
+    setInterval(() => this.cleanup(), 5 * 60 * 1000)
   }
 
-  async handleNewMembers(msg) {
+  async checkMessage(msg) {
     try {
+      // Skip if not a group or if user is admin
+      if (!Helpers.isGroupChat(msg.chat)) return
+      if (await Helpers.isAdmin(this.bot, msg.chat.id, msg.from.id)) return
+      if (Helpers.isSuperAdmin(msg.from.id)) return
+
       const chatId = msg.chat.id
+      const userId = msg.from.id
       const groupData = await db.getGroup(chatId)
       const settings = groupData?.settings || config.DEFAULT_GROUP_SETTINGS
 
-      for (const newMember of msg.new_chat_members) {
-        // Skip bots (except our bot)
-        if (newMember.is_bot && newMember.id !== this.bot.options.polling.params.allowed_updates) {
-          continue
-        }
+      // Check if anti-spam is enabled
+      if (!settings.antiSpam && !settings.antiFlood) return
 
-        // Save user data
-        await db.saveUser(newMember.id, {
-          id: newMember.id,
-          username: newMember.username,
-          first_name: newMember.first_name,
-          last_name: newMember.last_name,
-          joinedAt: Date.now(),
-        })
+      let shouldDelete = false
+      let reason = ""
 
-        // Mute new members if enabled
-        if (settings.muteNewMembers) {
-          await this.muteNewMember(chatId, newMember.id)
-        }
-
-        // Send welcome message
-        if (settings.welcomeMessage) {
-          await this.sendWelcomeMessage(chatId, newMember, settings.welcomeMessage)
-        }
-
-        // Check for potential spam bots
-        await this.checkSpamBot(msg, newMember)
+      // Anti-flood protection
+      if (settings.antiFlood && this.checkFlood(userId, msg.text)) {
+        shouldDelete = true
+        reason = "Flooding"
       }
 
-      // Delete join message if enabled
-      if (settings.deleteJoinMessages) {
-        setTimeout(async () => {
-          try {
-            await this.bot.deleteMessage(chatId, msg.message_id)
-          } catch (error) {
-            // Ignore deletion errors
-          }
-        }, 5000)
+      // Link spam detection
+      if (!shouldDelete && !settings.allowLinks && this.containsLinks(msg.text)) {
+        shouldDelete = true
+        reason = "Unauthorized links"
+      }
+
+      // Spam word detection
+      if (!shouldDelete && settings.antiSpam && this.containsSpamWords(msg.text)) {
+        shouldDelete = true
+        reason = "Spam content"
+      }
+
+      // Forwarded message detection
+      if (!shouldDelete && !settings.allowForwarding && msg.forward_from) {
+        shouldDelete = true
+        reason = "Forwarded messages not allowed"
+      }
+
+      // Duplicate message detection
+      if (!shouldDelete && settings.antiSpam && this.isDuplicateMessage(userId, msg.text)) {
+        shouldDelete = true
+        reason = "Duplicate message"
+      }
+
+      if (shouldDelete) {
+        await this.handleSpam(msg, reason)
+      } else {
+        // Store message for duplicate detection
+        this.storeMessage(userId, msg.text)
       }
     } catch (error) {
-      console.error("New member handler error:", error)
+      console.error("Anti-spam check error:", error)
     }
   }
 
-  async handleMemberLeft(msg) {
+  checkFlood(userId, text) {
+    const now = Date.now()
+    const userKey = userId.toString()
+
+    if (!this.floodProtection.has(userKey)) {
+      this.floodProtection.set(userKey, { count: 1, lastMessage: now, messages: [text] })
+      return false
+    }
+
+    const userData = this.floodProtection.get(userKey)
+
+    // Reset if more than 10 seconds passed
+    if (now - userData.lastMessage > 10000) {
+      userData.count = 1
+      userData.messages = [text]
+      userData.lastMessage = now
+      return false
+    }
+
+    userData.count++
+    userData.messages.push(text)
+    userData.lastMessage = now
+
+    // Check for flood (more than 5 messages in 10 seconds)
+    if (userData.count > 5) {
+      return true
+    }
+
+    // Check for repeated messages
+    const recentMessages = userData.messages.slice(-3)
+    if (recentMessages.length >= 3 && recentMessages.every((msg) => msg === recentMessages[0])) {
+      return true
+    }
+
+    return false
+  }
+
+  containsLinks(text) {
+    if (!text) return false
+    return this.linkPattern.test(text)
+  }
+
+  containsSpamWords(text) {
+    if (!text) return false
+    const lowerText = text.toLowerCase()
+    return this.spamWords.some((word) => lowerText.includes(word))
+  }
+
+  isDuplicateMessage(userId, text) {
+    if (!text || text.length < 10) return false // Skip short messages
+
+    const userKey = userId.toString()
+    if (!this.messageHistory.has(userKey)) {
+      return false
+    }
+
+    const userMessages = this.messageHistory.get(userKey)
+    return userMessages.some((msg) => msg.text === text && Date.now() - msg.timestamp < 60000)
+  }
+
+  storeMessage(userId, text) {
+    if (!text) return
+
+    const userKey = userId.toString()
+    const now = Date.now()
+
+    if (!this.messageHistory.has(userKey)) {
+      this.messageHistory.set(userKey, [])
+    }
+
+    const userMessages = this.messageHistory.get(userKey)
+    userMessages.push({ text, timestamp: now })
+
+    // Keep only last 10 messages
+    if (userMessages.length > 10) {
+      userMessages.shift()
+    }
+  }
+
+  async handleSpam(msg, reason) {
     try {
       const chatId = msg.chat.id
+      const userId = msg.from.id
+
+      // Delete the spam message
+      await this.bot.deleteMessage(chatId, msg.message_id)
+
+      // Add warning
+      await db.addWarning(chatId, userId, `Auto-moderation: ${reason}`, "system")
+      const warnings = await db.getWarnings(chatId, userId)
+
+      // Get group settings
       const groupData = await db.getGroup(chatId)
-      const settings = groupData?.settings || config.DEFAULT_GROUP_SETTINGS
+      const maxWarnings = groupData?.settings?.maxWarnings || config.DEFAULT_GROUP_SETTINGS.maxWarnings
 
-      // Delete leave message if enabled
-      if (settings.deleteJoinMessages) {
+      // Auto-ban if max warnings reached
+      if (warnings.length >= maxWarnings) {
+        await this.bot.banChatMember(chatId, userId)
+        await db.clearWarnings(chatId, userId)
+
+        const banText = `*Auto-Ban*\n\nUser ${Helpers.formatUserLink(msg.from)} has been banned for reaching maximum warnings.\n*Reason:* ${reason}`
+        await this.bot.sendMessage(chatId, banText, { parse_mode: "Markdown" })
+      } else {
+        // Send warning message
+        const warnText = `*Auto-Warning*\n\nUser ${Helpers.formatUserLink(msg.from)} warned for: ${reason}\n*Warnings:* ${warnings.length}/${maxWarnings}`
+        const warningMsg = await this.bot.sendMessage(chatId, warnText, { parse_mode: "Markdown" })
+
+        // Delete warning message after 10 seconds
         setTimeout(async () => {
           try {
-            await this.bot.deleteMessage(chatId, msg.message_id)
+            await this.bot.deleteMessage(chatId, warningMsg.message_id)
           } catch (error) {
             // Ignore deletion errors
           }
-        }, 5000)
+        }, 10000)
       }
 
-      console.log(`User ${msg.left_chat_member.id} left chat ${chatId}`)
+      console.log(`Spam detected from user ${userId} in chat ${chatId}: ${reason}`)
     } catch (error) {
-      console.error("Member left handler error:", error)
+      console.error("Handle spam error:", error)
     }
   }
 
-  async handleServiceMessage(msg) {
-    try {
-      // Handle other service messages if needed
-      if (msg.group_chat_created || msg.supergroup_chat_created) {
-        await this.handleGroupCreated(msg)
+  cleanup() {
+    const now = Date.now()
+    const maxAge = 30 * 60 * 1000 // 30 minutes
+
+    // Clean message history
+    for (const [userId, messages] of this.messageHistory.entries()) {
+      const validMessages = messages.filter((msg) => now - msg.timestamp < maxAge)
+      if (validMessages.length === 0) {
+        this.messageHistory.delete(userId)
+      } else {
+        this.messageHistory.set(userId, validMessages)
       }
-    } catch (error) {
-      console.error("Service message handler error:", error)
     }
-  }
 
-  async muteNewMember(chatId, userId) {
-    try {
-      await this.bot.restrictChatMember(chatId, userId, {
-        permissions: {
-          can_send_messages: false,
-          can_send_media_messages: false,
-          can_send_polls: false,
-          can_send_other_messages: false,
-          can_add_web_page_previews: false,
-          can_change_info: false,
-          can_invite_users: false,
-          can_pin_messages: false,
-        },
-        until_date: Math.floor(Date.now() / 1000) + 5 * 60, // 5 minutes
-      })
-
-      // Send instructions to unmute
-      const instructions = `New member ${Helpers.formatUserLink({ id: userId, first_name: "User" })} has been temporarily muted for 5 minutes as a security measure. Please read the rules and you'll be able to chat soon.`
-
-      const instructionMsg = await this.bot.sendMessage(chatId, instructions, { parse_mode: "Markdown" })
-
-      // Delete instruction message after 30 seconds
-      setTimeout(async () => {
-        try {
-          await this.bot.deleteMessage(chatId, instructionMsg.message_id)
-        } catch (error) {
-          // Ignore deletion errors
-        }
-      }, 30000)
-    } catch (error) {
-      console.error("Mute new member error:", error)
-    }
-  }
-
-  async sendWelcomeMessage(chatId, newMember, welcomeMessage) {
-    try {
-      // Replace placeholders in welcome message
-      const message = welcomeMessage
-        .replace("{name}", newMember.first_name)
-        .replace("{username}", newMember.username ? `@${newMember.username}` : newMember.first_name)
-        .replace("{mention}", Helpers.formatUserLink(newMember))
-
-      const welcomeMsg = await this.bot.sendMessage(chatId, message, { parse_mode: "Markdown" })
-
-      // Delete welcome message after 2 minutes
-      setTimeout(
-        async () => {
-          try {
-            await this.bot.deleteMessage(chatId, welcomeMsg.message_id)
-          } catch (error) {
-            // Ignore deletion errors
-          }
-        },
-        2 * 60 * 1000,
-      )
-    } catch (error) {
-      console.error("Send welcome message error:", error)
-    }
-  }
-
-  async checkSpamBot(msg, newMember) {
-    try {
-      // Check for suspicious patterns
-      const suspiciousPatterns = [
-        // No profile picture and generic name
-        !newMember.username && newMember.first_name.match(/^[A-Z][a-z]+\s[A-Z][a-z]+$/),
-        // Very new account (if we can detect)
-        newMember.first_name.includes("http"),
-        // Common spam bot names
-        ["crypto", "bitcoin", "trading", "investment", "forex"].some((word) =>
-          newMember.first_name.toLowerCase().includes(word),
-        ),
-      ]
-
-      const suspiciousCount = suspiciousPatterns.filter(Boolean).length
-
-      if (suspiciousCount >= 2) {
-        // Auto-ban potential spam bot
-        await this.bot.banChatMember(msg.chat.id, newMember.id)
-
-        const banText = `*Potential spam bot detected and banned*\n\nUser: ${Helpers.formatUserLink(newMember)}\nReason: Suspicious account patterns`
-        await this.bot.sendMessage(msg.chat.id, banText, { parse_mode: "Markdown" })
-
-        console.log(`Potential spam bot ${newMember.id} auto-banned from ${msg.chat.id}`)
+    // Clean flood protection
+    for (const [userId, data] of this.floodProtection.entries()) {
+      if (now - data.lastMessage > maxAge) {
+        this.floodProtection.delete(userId)
       }
-    } catch (error) {
-      console.error("Check spam bot error:", error)
-    }
-  }
-
-  async handleGroupCreated(msg) {
-    try {
-      const chatId = msg.chat.id
-
-      // Initialize group data
-      await db.saveGroup(chatId, {
-        id: chatId,
-        title: msg.chat.title,
-        type: msg.chat.type,
-        joinedAt: Date.now(),
-        settings: config.DEFAULT_GROUP_SETTINGS,
-      })
-
-      // Send initial setup message
-      const setupText = `*Welcome to your new group!*
-
-I'm your group management bot. Here's what I can do:
-
-• Moderate spam and flooding
-• Welcome new members
-• Warn and ban troublemakers
-• Manage group settings
-• And much more!
-
-Use /help to see all available commands.
-Use /settings to configure group preferences.
-
-Make sure to promote me to admin with the necessary permissions!`
-
-      await this.bot.sendMessage(chatId, setupText, { parse_mode: "Markdown" })
-
-      console.log(`Bot added to new group: ${chatId} (${msg.chat.title})`)
-    } catch (error) {
-      console.error("Group created handler error:", error)
     }
   }
 }
 
-module.exports = WelcomeSystem
+module.exports = AntiSpam
