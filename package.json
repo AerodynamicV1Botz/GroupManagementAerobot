@@ -1,0 +1,56 @@
+{
+  "name": "telegram-group-management-bot",
+  "version": "1.0.0",
+  "description": "Advanced Telegram group management bot with comprehensive admin features",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "setup": "node scripts/setup.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "telegram",
+    "bot",
+    "group",
+    "management",
+    "admin",
+    "moderation"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "dependencies": {
+    "node-telegram-bot-api": "^0.64.0",
+    "dotenv": "^16.3.1",
+    "fs": "0.0.1-security",
+    "path": "0.12.7",
+    "next": "15.5.3",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "0.544.0",
+    "tailwind-merge": "3.3.1",
+    "tailwindcss-animate": "1.0.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2",
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "@types/node": "24.5.2",
+    "tailwindcss": "4.1.13",
+    "typescript": "5.9.2",
+    "postcss": "8.5.6"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/telegram-group-bot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yourusername/telegram-group-bot/issues"
+  },
+  "homepage": "https://github.com/yourusername/telegram-group-bot#readme"
+}
