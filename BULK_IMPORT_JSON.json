@@ -1,0 +1,24 @@
+{
+  "bot_commands": [
+    {
+      "command": "start",
+      "answer": "🤖 **Welcome to Group Management Bot!**\n\n🔹 **Basic Commands:**\n/help - Show all commands\n/rules - Show group rules\n/info - Group information\n\n🔹 **Admin Commands:**\n/ban - Ban user\n/kick - Kick user\n/mute - Mute user\n/warn - Warn user\n\n🔹 **Settings:**\n/settings - Group settings\n/welcome - Welcome settings\n/antiflood - Anti-flood settings\n\n**Made with ❤️ for better group management**",
+      "aliases": "menu,help",
+      "help": "Show welcome message and command list",
+      "keyboard": "",
+      "wait_for_answer": false,
+      "group_only": false,
+      "auto_retry": 0
+    },
+    {
+      "command": "help",
+      "answer": "📚 **GROUP MANAGEMENT BOT COMMANDS**\n\n**👥 USER COMMANDS:**\n/start - Welcome message\n/rules - Show group rules\n/info - Group information\n/report - Report message to admins\n/id - Get your user ID\n\n**🛡️ ADMIN COMMANDS:**\n/ban - Ban user permanently\n/kick - Remove user from group\n/mute - Mute user for specified time\n/unmute - Unmute user\n/warn - Give warning to user\n/unwarn - Remove warning\n/warns - Check user warnings\n\n**⚙️ SETTINGS:**\n/settings - Group configuration\n/welcome - Welcome message settings\n/goodbye - Goodbye message settings\n/antiflood - Anti-flood protection\n/antispam - Anti-spam settings\n/locks - Content restrictions\n\n**📊 INFORMATION:**\n/stats - Group statistics\n/adminlist - List of admins\n/chatid - Get chat ID\n\n**Need help? Contact: @YourSupportBot**",
+      "aliases": "commands,menu",
+      "help": "Show all available commands",
+      "keyboard": "",
+      "wait_for_answer": false,
+      "group_only": false,
+      "auto_retry": 0
+    }
+  ]
+}
